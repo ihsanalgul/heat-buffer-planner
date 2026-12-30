@@ -5,9 +5,25 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   checks:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: planner
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres -d planner"
+          --health-interval 2s
+          --health-retries 20
+    env:
+      TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/planner
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -17,3 +33,17 @@ jobs:
       - run: ruff check .
       - run: ruff format --check .
       - run: pytest
+
+  container:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: docker compose up --build --detach
+      - name: Make a plan through the running container
+        run: |
+          curl --fail --silent --retry 20 --retry-delay 2 --retry-all-errors \
+            http://localhost:8000/health/ready
+          curl --fail --silent --json @data/greenhouse.json http://localhost:8000/plans
+          docker compose exec -T api python -m planner.jobs.daily data
+      - if: failure()
+        run: docker compose logs
